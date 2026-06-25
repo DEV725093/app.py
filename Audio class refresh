@@ -1,0 +1,74 @@
+import streamlit as st
+from pydub import AudioSegment
+from pydub.silence import split_on_silence
+import noisereduce as nr
+import io
+import numpy as np
+
+# Website layout setting
+st.set_page_config(page_title="AI Audio Cleaner", page_icon="🎙️", layout="centered")
+
+st.title("🎙️ AI Audio Gap & Noise Remover")
+st.write("Apni audio file upload karein, yeh automatic gaps aur background noise saaf kar dega.")
+
+# File Upload Section
+uploaded_file = st.file_uploader("Audio file select karein (.mp3, .wav, .m4a)", type=["mp3", "wav", "m4a"])
+
+if uploaded_file is not None:
+    st.info("🔄 Audio process ho raha hai... Kripya thoda intezar karein.")
+    
+    try:
+        # Audio ko load karna
+        file_bytes = uploaded_file.read()
+        audio = AudioSegment.from_file(io.BytesIO(file_bytes))
+        
+        # 1. GAP / SILENCE REMOVAL
+        chunks = split_on_silence(
+            audio,
+            min_silence_len=500,  # 500ms se bade gaps ko pakdega
+            silence_thresh=-40,   # -40dB se kam aawaz ko silence manega
+            keep_silence=100      # Chunks ke beech 100ms ka gap rakhega natural lagne ke liye
+        )
+        
+        gapless_audio = AudioSegment.empty()
+        for chunk in chunks:
+            gapless_audio += chunk
+            
+        # 2. NOISE REDUCTION
+        samples = np.array(gapless_audio.get_array_of_samples())
+        rate = gapless_audio.frame_rate
+        
+        if gapless_audio.channels == 2:
+            samples = samples.reshape((-1, 2))
+            
+        # Free Noise reduction process
+        reduced_noise = nr.reduce_noise(y=samples, sr=rate, prop_decrease=0.8)
+        
+        # Final audio output build karna
+        final_audio = AudioSegment(
+            reduced_noise.tobytes(), 
+            frame_rate=rate,
+            sample_width=gapless_audio.sample_width, 
+            channels=gapless_audio.channels
+        )
+        
+        output_buffer = io.BytesIO()
+        final_audio.export(output_buffer, format="mp3")
+        output_bytes = output_buffer.getvalue()
+        
+        # Frontend par result dikhana
+        st.success("✅ Aapka audio saaf ho chuka hai!")
+        
+        st.write("### 🎧 Audio Suniye:")
+        st.audio(output_bytes, format="audio/mp3")
+        
+        st.write("### ⬇️ Download Karein:")
+        st.download_button(
+            label="Cleaned Audio Download Karein",
+            data=output_bytes,
+            file_name="cleaned_audio.mp3",
+            mime="audio/mp3"
+        )
+        
+    except Exception as e:
+        st.error("Audio process karne mein koi dikkat aayi. Kripya file check karein.")
